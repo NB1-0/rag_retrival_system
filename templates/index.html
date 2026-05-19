@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Keyword Retrieval Lab</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">Retrieval + Sarvam Summary</p>
+          <h1>Keyword Retrieval Lab</h1>
+          <p class="subtitle">
+            Upload HTML, PDF, or text, retrieve the most relevant chunks, then turn them into a Sarvam-powered summary with optional translation and speech.
+          </p>
+        </div>
+        <div class="hero-card">
+          <div class="hero-stat">
+            <span>Preprocess</span>
+            <strong>Normalize for ranking</strong>
+          </div>
+          <div class="hero-stat">
+            <span>Retrieve</span>
+            <strong>Top supporting chunks</strong>
+          </div>
+          <div class="hero-stat">
+            <span>Sarvam</span>
+            <strong>Summarize and speak</strong>
+          </div>
+        </div>
+      </header>
+
+      <main class="layout">
+        <section class="panel">
+          <h2>Pipeline Controls</h2>
+          <form method="post" enctype="multipart/form-data" class="controls" id="pipeline_form">
+            <div class="field">
+              <label for="document">Upload file</label>
+              <input type="file" id="document" name="document" accept=".pdf,.html,.htm,.txt,.md,.xhtml" />
+              <small>HTML, PDF, or plain text.</small>
+            </div>
+
+            <div class="field">
+              <label for="pasted_text">Or paste text</label>
+              <textarea id="pasted_text" name="pasted_text" rows="4">{{ form.get('pasted_text', '') }}</textarea>
+            </div>
+
+            <div class="field">
+              <label for="query">Query</label>
+              <input
+                type="text"
+                id="query"
+                name="query"
+                placeholder="Ask what you want summarized, or leave blank and run evaluation only..."
+                value="{{ form.get('query', '') }}"
+              />
+              <small>Leave this blank if you only want to run the batch RAG evaluation.</small>
+            </div>
+
+            <div class="section-title">Preprocessing</div>
+            <div class="grid-two">
+              <label class="check">
+                <input type="checkbox" name="lowercase" {% if form.get('lowercase') %}checked{% endif %} />
+                Lowercase
+              </label>
+              <label class="check">
+                <input type="checkbox" name="remove_html" {% if form.get('remove_html') %}checked{% endif %} />
+                Remove HTML
+              </label>
+              <label class="check">
+                <input type="checkbox" name="remove_punct" {% if form.get('remove_punct') %}checked{% endif %} />
+                Remove punctuation
+              </label>
+              <label class="check">
+                <input type="checkbox" id="tokenize" name="tokenize" {% if form.get('tokenize') %}checked{% endif %} />
+                Tokenize
+              </label>
+              <label class="check">
+                <input type="checkbox" id="remove_stopwords" name="remove_stopwords" {% if form.get('remove_stopwords') %}checked{% endif %} />
+                Stop words (remove for TF-IDF)
+              </label>
+              <label class="check">
+                <input type="checkbox" id="stemming" name="stemming" {% if form.get('stemming') %}checked{% endif %} />
+                Stemming
+              </label>
+              <label class="check">
+                <input type="checkbox" id="lemmatize" name="lemmatize" {% if form.get('lemmatize') %}checked{% endif %} />
+                Lemmatize
+              </label>
+            </div>
+
+            <div class="section-title">Chunking</div>
+            <div class="field">
+              <label for="chunk_method">Chunking method</label>
+              <select id="chunk_method" name="chunk_method">
+                <option value="fixed" {% if form.get('chunk_method') == 'fixed' %}selected{% endif %}>Fixed-size</option>
+                <option value="sentence" {% if form.get('chunk_method') == 'sentence' %}selected{% endif %}>Sentence</option>
+                <option value="paragraph" {% if form.get('chunk_method') == 'paragraph' %}selected{% endif %}>Paragraph</option>
+                <option value="recursive" {% if form.get('chunk_method') == 'recursive' %}selected{% endif %}>Recursive</option>
+                <option value="semantic" {% if form.get('chunk_method') == 'semantic' %}selected{% endif %}>Semantic (heuristic)</option>
+              </select>
+            </div>
+            <div class="grid-three">
+              <div class="field">
+                <label for="chunk_size">Chunk size (tokens)</label>
+                <input type="number" id="chunk_size" name="chunk_size" min="20" max="2000" value="{{ form.get('chunk_size') }}" />
+              </div>
+              <div class="field">
+                <label for="chunk_overlap">Overlap (tokens)</label>
+                <input type="number" id="chunk_overlap" name="chunk_overlap" min="0" max="1000" value="{{ form.get('chunk_overlap') }}" />
+              </div>
+              <div class="field">
+                <label for="semantic_threshold">Semantic threshold</label>
+                <input
+                  type="number"
+                  id="semantic_threshold"
+                  name="semantic_threshold"
+                  min="0.05"
+                  max="0.95"
+                  step="0.05"
+                  value="{{ form.get('semantic_threshold') }}"
+                />
+              </div>
+            </div>
+
+            <div class="section-title">Retrieval</div>
+            <div class="grid-two">
+              <div class="field">
+                <label for="retrieval_method">Retrieval method</label>
+                <select id="retrieval_method" name="retrieval_method">
+                  <option value="pinecone" {% if form.get('retrieval_method') == 'pinecone' %}selected{% endif %}>Pinecone Vector Search</option>
+                  <option value="llamaindex" {% if form.get('retrieval_method') == 'llamaindex' %}selected{% endif %}>LlamaIndex Vector Search</option>
+                  <option value="chroma" {% if form.get('retrieval_method') == 'chroma' %}selected{% endif %}>ChromaDB Vector Search</option>
+                  <option value="tfidf" {% if form.get('retrieval_method') == 'tfidf' %}selected{% endif %}>TF-IDF + Cosine</option>
+                  <option value="bm25" {% if form.get('retrieval_method') == 'bm25' %}selected{% endif %}>BM25</option>
+                  <option value="tf" {% if form.get('retrieval_method') == 'tf' %}selected{% endif %}>Cosine (TF only)</option>
+                </select>
+                <small>Pinecone stores vectors remotely, LlamaIndex persists a local vector index using your `OPENAI_API_KEY`, and ChromaDB stays fully local.</small>
+              </div>
+              <div class="field">
+                <label for="top_k">Top K</label>
+                <input type="number" id="top_k" name="top_k" min="1" max="10" value="{{ form.get('top_k') }}" />
+              </div>
+            </div>
+
+            <div class="section-title">Sarvam Output</div>
+            <div class="grid-two">
+              <div class="field">
+                <label for="summary_language">Primary summary and speech language</label>
+                <select id="summary_language" name="summary_language">
+                  {% for code, label in language_options %}
+                    <option value="{{ code }}" {% if form.get('summary_language') == code %}selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="field">
+                <label for="speaker">Voice</label>
+                <select id="speaker" name="speaker">
+                  {% for code, label in speaker_options %}
+                    <option value="{{ code }}" {% if form.get('speaker') == code %}selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label>Additional translated outputs</label>
+              <div class="language-grid">
+                {% for code, label in language_options %}
+                  {% if code != form.get('summary_language') %}
+                    <label class="check language-pill">
+                      <input
+                        type="checkbox"
+                        name="translation_languages"
+                        value="{{ code }}"
+                        {% if code in form.get('translation_languages', []) %}checked{% endif %}
+                      />
+                      {{ label }}
+                    </label>
+                  {% endif %}
+                {% endfor %}
+              </div>
+              <small>These translations are generated from the English summary using Sarvam AI.</small>
+            </div>
+            <label class="check">
+              <input type="checkbox" name="generate_audio" {% if form.get('generate_audio') %}checked{% endif %} />
+              Generate text-to-speech audio
+            </label>
+
+            <div class="section-title">RAG Evaluation</div>
+            <label class="check">
+              <input
+                type="checkbox"
+                id="run_evaluation"
+                name="run_evaluation"
+                {% if form.get('run_evaluation') %}checked{% endif %}
+              />
+              Run batch RAG evaluation
+            </label>
+            <small>Evaluation is kept lightweight by using up to 5 questions and up to 3 retrieved contexts per question.</small>
+            <div id="evaluation_fields" class="evaluation-fields">
+              <div class="field">
+                <label for="evaluation_method">Evaluation method</label>
+                <select id="evaluation_method" name="evaluation_method">
+                  <option value="ragas" {% if form.get('evaluation_method') == 'ragas' %}selected{% endif %}>RAGAS + Ollama judge</option>
+                  <option value="reference" {% if form.get('evaluation_method') == 'reference' %}selected{% endif %}>Reference-based local metrics</option>
+                </select>
+                <small>Reference-based local metrics use answer overlap and grounding signals without an evaluator LLM.</small>
+              </div>
+
+              <div class="field">
+                <label for="golden_dataset_file">Golden dataset file</label>
+                <input type="file" id="golden_dataset_file" name="golden_dataset_file" accept=".json,.jsonl,.csv,.txt" />
+                <small>Upload JSON, JSONL, or CSV with `question` and optional `ground_truth`.</small>
+              </div>
+
+              <div class="field">
+                <label for="golden_dataset_text">Or paste golden dataset</label>
+                <textarea
+                  id="golden_dataset_text"
+                  name="golden_dataset_text"
+                  rows="8"
+                  placeholder='[{"question":"What is photosynthesis?","ground_truth":"Photosynthesis is the process plants use to convert light into chemical energy."}]'
+                >{{ form.get('golden_dataset_text', '') }}</textarea>
+                <small>Ground truth enables Context Precision, Context Recall, and Answer Correctness in addition to Faithfulness and Answer Relevancy.</small>
+              </div>
+
+              <div class="grid-three">
+                <div class="field">
+                  <label for="ollama_base_url">Ollama base URL</label>
+                  <input type="text" id="ollama_base_url" name="ollama_base_url" value="{{ form.get('ollama_base_url') }}" />
+                </div>
+                <div class="field">
+                  <label for="ollama_generator_model">Ollama generator model</label>
+                  <input type="text" id="ollama_generator_model" name="ollama_generator_model" value="{{ form.get('ollama_generator_model') }}" />
+                </div>
+                <div class="field">
+                  <label for="ollama_evaluator_model">Ollama evaluator model</label>
+                  <input type="text" id="ollama_evaluator_model" name="ollama_evaluator_model" value="{{ form.get('ollama_evaluator_model') }}" />
+                </div>
+              </div>
+
+              <div class="grid-three">
+                <div class="field">
+                  <label for="ollama_embeddings_model">Ollama embeddings model</label>
+                  <input type="text" id="ollama_embeddings_model" name="ollama_embeddings_model" value="{{ form.get('ollama_embeddings_model') }}" />
+                  <small>Used by RAGAS scoring. The local reference scorer does not need embeddings.</small>
+                </div>
+                <div class="field">
+                  <label for="ollama_api_key">Ollama API key</label>
+                  <input type="password" id="ollama_api_key" name="ollama_api_key" value="{{ form.get('ollama_api_key', '') }}" />
+                  <small>Optional. Local Ollama usually does not need one, but hosted gateways sometimes do.</small>
+                </div>
+                <div class="field">
+                  <label for="ollama_timeout_seconds">Ollama timeout (seconds)</label>
+                  <input
+                    type="number"
+                    id="ollama_timeout_seconds"
+                    name="ollama_timeout_seconds"
+                    min="1"
+                    step="1"
+                    value="{{ form.get('ollama_timeout_seconds', 180) }}"
+                  />
+                  <small>Increase this if your local Ollama model is slow to load or respond.</small>
+                </div>
+              </div>
+            </div>
+
+            <button type="submit" class="primary" id="submit_button">Process, Summarize, and Evaluate</button>
+          </form>
+        </section>
+
+        <section class="panel results">
+          <h2>Results</h2>
+          {% if error %}
+            <div class="alert">{{ error }}</div>
+          {% endif %}
+
+          {% if summary %}
+            <div class="summary">
+              <div>
+                <strong>Source:</strong>
+                <span>{{ file_name }}</span>
+              </div>
+              <div>
+                <strong>Raw length:</strong>
+                <span>{{ raw_length }} chars</span>
+              </div>
+              <div>
+                <strong>Processed length:</strong>
+                <span>{{ processed_length }} chars</span>
+              </div>
+              <div>
+                <strong>Chunks:</strong>
+                <span>{{ chunk_count }}</span>
+              </div>
+              <div>
+                <strong>Ingest:</strong>
+                <span>{{ summary.ingest_note }}</span>
+              </div>
+              <div>
+                <strong>Preprocess:</strong>
+                <span>{{ summary.preprocess | join(' | ') }}</span>
+              </div>
+              <div>
+                <strong>Chunking:</strong>
+                <span>{{ summary.chunk_method }} | size {{ summary.chunk_size }} | overlap {{ summary.chunk_overlap }}</span>
+              </div>
+              <div>
+                <strong>Technique output:</strong>
+                <span>{{ summary.chunking_output_methods | join(' | ') }}</span>
+              </div>
+              <div>
+                <strong>Retrieval:</strong>
+                <span>{{ summary.retrieval_method }} | top {{ summary.top_k }}</span>
+              </div>
+              {% if evaluation_report %}
+                <div>
+                  <strong>Evaluation:</strong>
+                  <span>{{ evaluation_report.evaluation_label }}</span>
+                </div>
+              {% endif %}
+              {% if summary.technique_index_name %}
+                <div>
+                  <strong>Technique index:</strong>
+                  <span>{{ summary.technique_index_name }}</span>
+                </div>
+              {% endif %}
+              {% if summary.retrieval_backend %}
+                <div>
+                  <strong>Backend:</strong>
+                  <span>{{ summary.retrieval_backend.label }}</span>
+                </div>
+                {% if summary.retrieval_backend.collection_name %}
+                  <div>
+                    <strong>Collection:</strong>
+                    <span>{{ summary.retrieval_backend.collection_name }}</span>
+                  </div>
+                {% endif %}
+                {% if summary.retrieval_backend.index_name %}
+                  <div>
+                    <strong>Index:</strong>
+                    <span>{{ summary.retrieval_backend.index_name }}</span>
+                  </div>
+                {% endif %}
+                {% if summary.retrieval_backend.index_id %}
+                  <div>
+                    <strong>Index ID:</strong>
+                    <span>{{ summary.retrieval_backend.index_id }}</span>
+                  </div>
+                {% endif %}
+                {% if summary.retrieval_backend.namespace %}
+                  <div>
+                    <strong>Namespace:</strong>
+                    <span>{{ summary.retrieval_backend.namespace }}</span>
+                  </div>
+                {% endif %}
+                {% if summary.retrieval_backend.document_id %}
+                  <div>
+                    <strong>Document ID:</strong>
+                    <span>{{ summary.retrieval_backend.document_id }}</span>
+                  </div>
+                {% endif %}
+                {% if summary.retrieval_backend.embedding_name %}
+                  <div>
+                    <strong>Embedding:</strong>
+                    <span>{{ summary.retrieval_backend.embedding_name }}</span>
+                  </div>
+                {% endif %}
+                {% if summary.retrieval_backend.index_host %}
+                  <div>
+                    <strong>Index host:</strong>
+                    <span>{{ summary.retrieval_backend.index_host }}</span>
+                  </div>
+                {% endif %}
+                {% if summary.retrieval_backend.persist_path %}
+                  <div>
+                    <strong>Persist path:</strong>
+                    <span>{{ summary.retrieval_backend.persist_path }}</span>
+                  </div>
+                {% endif %}
+                {% if summary.retrieval_backend.db_path %}
+                  <div>
+                    <strong>Chunk DB:</strong>
+                    <span>{{ summary.retrieval_backend.db_path }}</span>
+                  </div>
+                {% endif %}
+              {% endif %}
+            </div>
+          {% endif %}
+
+          {% if answer %}
+            <article class="answer-card">
+              <div class="answer-kicker">Sarvam Summary</div>
+              <p class="answer-text">{{ answer.summary_text }}</p>
+
+              {% if answer.translated_text %}
+                <div class="translation-card">
+                  <div class="answer-kicker">Primary Translation</div>
+                  <p>{{ answer.translated_text }}</p>
+                </div>
+              {% endif %}
+
+              {% if answer.audio_data_uri %}
+                <div class="audio-card">
+                  <div class="answer-kicker">Text To Speech</div>
+                  <audio controls preload="none" src="{{ answer.audio_data_uri }}"></audio>
+                </div>
+              {% endif %}
+
+              {% if answer.warning %}
+                <div class="alert soft-alert">{{ answer.warning }}</div>
+              {% endif %}
+            </article>
+
+            {% if answer.translations %}
+              <div class="translation-stack">
+                {% for item in answer.translations %}
+                  <article class="translation-card">
+                    <div class="answer-kicker">{{ item.language_name }} Translation</div>
+                    {% if item.translated_text %}
+                      <p>{{ item.translated_text }}</p>
+                    {% else %}
+                      <p class="placeholder">Translation was not available for this language.</p>
+                    {% endif %}
+
+                    {% if item.audio_data_uri %}
+                      <audio controls preload="none" src="{{ item.audio_data_uri }}"></audio>
+                    {% endif %}
+
+                    {% if item.warning %}
+                      <div class="alert soft-alert">{{ item.warning }}</div>
+                    {% endif %}
+                  </article>
+                {% endfor %}
+              </div>
+            {% endif %}
+          {% elif sarvam_error %}
+            <div class="alert soft-alert">{{ sarvam_error }}</div>
+          {% endif %}
+
+          {% if evaluation_error %}
+            <div class="alert">{{ evaluation_error }}</div>
+          {% endif %}
+
+          {% if evaluation_report %}
+            <div class="result-header">
+              <h3>RAG Evaluation</h3>
+              {% if evaluation_report.evaluation_method == 'ragas' %}
+                <p>Batch metrics were computed with RAGAS using Ollama as the evaluator LLM.</p>
+              {% else %}
+                <p>Batch metrics were computed locally using deterministic answer-overlap and grounding metrics.</p>
+              {% endif %}
+            </div>
+
+            <div class="evaluation-summary">
+              <div>
+                <strong>Method:</strong>
+                <span>{{ evaluation_report.evaluation_label }}</span>
+              </div>
+              <div>
+                <strong>Answer source:</strong>
+                <span>{{ evaluation_report.answer_source }}</span>
+              </div>
+              <div>
+                <strong>Scorer:</strong>
+                <span>{{ evaluation_report.ollama_model }}</span>
+              </div>
+              {% if evaluation_report.ollama_embeddings_model %}
+                <div>
+                  <strong>Embeddings model:</strong>
+                  <span>{{ evaluation_report.ollama_embeddings_model }}</span>
+                </div>
+              {% endif %}
+              <div>
+                <strong>Ollama URL:</strong>
+                <span>{{ evaluation_report.ollama_base_url }}</span>
+              </div>
+              <div>
+                <strong>Ground truth:</strong>
+                <span>{% if evaluation_report.used_ground_truth %}Full metric set enabled{% else %}No-ground-truth metric set{% endif %}</span>
+              </div>
+            </div>
+
+            {% if evaluation_report.warnings %}
+              <div class="warning-stack">
+                {% for warning in evaluation_report.warnings %}
+                  <div class="alert soft-alert">{{ warning }}</div>
+                {% endfor %}
+              </div>
+            {% endif %}
+
+            {% if evaluation_report.overall_metrics %}
+              <div class="metric-grid">
+                {% for metric_name, value in evaluation_report.overall_metrics.items() %}
+                  <article class="metric-card">
+                    <div class="answer-kicker">{{ evaluation_report.metric_labels.get(metric_name, metric_name) }}</div>
+                    <div class="metric-value">{{ value }}</div>
+                    <p>
+                      {% if value < 0.5 %}
+                        Problem
+                      {% elif value < 0.8 %}
+                        Needs work
+                      {% else %}
+                        Good
+                      {% endif %}
+                    </p>
+                  </article>
+                {% endfor %}
+              </div>
+            {% endif %}
+          {% endif %}
+
+          {% if golden_dataset_rows %}
+            <div class="result-header">
+              <h3>Golden Dataset</h3>
+              <p>The dataset used for evaluation is shown here so you can confirm the questions and references are correct.</p>
+            </div>
+            <div class="dataset-table-wrap">
+              <table class="dataset-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Question</th>
+                    <th>Ground Truth</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in golden_dataset_rows %}
+                    <tr>
+                      <td>{{ loop.index }}</td>
+                      <td>{{ row.question }}</td>
+                      <td>{{ row.ground_truth or 'Not provided' }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% endif %}
+
+          {% if evaluation_report and evaluation_report.samples %}
+            <div class="result-header">
+              <h3>Per-Sample Evaluation</h3>
+              <p>Inspect individual questions, retrieved contexts, generated answers, and metric scores instead of relying only on averages.</p>
+            </div>
+            <div class="evaluation-sample-grid">
+              {% for sample in evaluation_report.samples %}
+                <article class="evaluation-card">
+                  <div class="answer-kicker">Question {{ loop.index }}</div>
+                  <h3>{{ sample.question }}</h3>
+                  {% if sample.ground_truth %}
+                    <div class="evaluation-block">
+                      <strong>Ground truth</strong>
+                      <p>{{ sample.ground_truth }}</p>
+                    </div>
+                  {% endif %}
+                  <div class="evaluation-block">
+                    <strong>Generated answer</strong>
+                    <p>{{ sample.answer }}</p>
+                  </div>
+                  <div class="metric-chip-row">
+                    {% for metric_name, metric_value in sample.metrics.items() %}
+                      <span class="metric-chip">
+                        {{ evaluation_report.metric_labels.get(metric_name, metric_name) }}: {{ metric_value if metric_value is not none else 'n/a' }}
+                      </span>
+                    {% endfor %}
+                  </div>
+                  <div class="evaluation-block">
+                    <strong>Retrieved contexts ({{ sample.context_count }})</strong>
+                    <div class="context-list">
+                      {% for context_item in sample.contexts %}
+                        <p>{{ context_item }}</p>
+                      {% endfor %}
+                    </div>
+                  </div>
+                </article>
+              {% endfor %}
+            </div>
+          {% endif %}
+
+          {% if chunking_outputs %}
+            <div class="result-header">
+              <h3>Chunking Technique Output</h3>
+              <p>Compare how sentence, recursive, and semantic chunking break the same document and rank the query.</p>
+            </div>
+            <div class="technique-grid">
+              {% for item in chunking_outputs %}
+                <article class="technique-card {% if item.is_active %}technique-card-active{% endif %}">
+                  <div class="technique-header">
+                    <div class="technique-title-row">
+                      <h3>{{ item.label }}</h3>
+                      {% if item.is_active %}
+                        <span class="technique-badge">Used for summary</span>
+                      {% endif %}
+                    </div>
+                    <div class="chunk-meta">
+                      <span>{{ item.chunk_count }} chunks</span>
+                      {% if item.backend and item.backend.index_name %}
+                        <span>Index {{ item.backend.index_name }}</span>
+                      {% endif %}
+                    </div>
+                  </div>
+
+                  {% if item.error %}
+                    <div class="alert soft-alert">{{ item.error }}</div>
+                  {% else %}
+                    {% if item.sample_chunks %}
+                      <div class="technique-section-label">Sample Chunks</div>
+                      <div class="technique-samples">
+                        {% for preview in item.sample_chunks %}
+                          <p>{{ preview }}</p>
+                        {% endfor %}
+                      </div>
+                    {% endif %}
+
+                    {% if item.results %}
+                      <div class="technique-section-label">Top Matches</div>
+                      <div class="technique-results">
+                        {% for result in item.results %}
+                          <article class="chunk-card compact-card">
+                            <div class="chunk-meta">
+                              <span>Rank {{ result.rank }}</span>
+                              <span>Score {{ result.score }}</span>
+                              <span>{{ result.tokens }} tokens</span>
+                            </div>
+                            <p>{{ result.preview }}</p>
+                          </article>
+                        {% endfor %}
+                      </div>
+                    {% endif %}
+                  {% endif %}
+                </article>
+              {% endfor %}
+            </div>
+          {% endif %}
+
+          {% if results %}
+            <div class="result-header">
+              <h3>Supporting Chunks</h3>
+              <p>The summary above is grounded in these retrieved snippets.</p>
+            </div>
+            <div class="result-grid">
+              {% for item in results %}
+                <article class="chunk-card">
+                  <div class="chunk-meta">
+                    <span>Rank {{ item.rank }}</span>
+                    <span>Score {{ item.score }}</span>
+                    <span>{{ item.tokens }} tokens</span>
+                  </div>
+                  <p>{{ item.preview }}</p>
+                </article>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="placeholder">Run the pipeline to generate a Sarvam summary and see the supporting chunks.</p>
+          {% endif %}
+        </section>
+      </main>
+    </div>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>
